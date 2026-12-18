@@ -212,6 +212,9 @@ async function probeComfyUrl() {
         checkpoint: yue2Checkpoint,
         ...(yue2CppConfig ? { cpp: yue2CppConfig } : {}),
       },
+      // Remembered so a restart opens on the same Music model and ACE-Music package.
+      musicModel,
+      aceMusicModel: aceMusic.model,
     };
     fs.writeFileSync(providerFile + '.tmp', JSON.stringify(safe, null, 2), { mode: 0o600 });
     fs.renameSync(providerFile + '.tmp', providerFile);
@@ -422,8 +425,16 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     if (yue2Local.configured) return 'local';
     throw new Error('YuE2 is not configured: the RunPod endpoint and the PC Python are missing.');
   }
-  // The studio opens on YuE2 (src/DEFAULT_CONFIG says so); a bare createStudio() config keeps ACE-Step.
-  let musicModel = ['yue2', 'ace-music'].includes(config.musicModel) ? config.musicModel : 'ace-step';
+  // The studio opens on the last Music model used (when it is still available), then on the configured one.
+  const savedMusicModel = savedProviders.musicModel;
+  let musicModel =
+    ['ace-step', 'yue2', 'ace-music'].includes(savedMusicModel) &&
+    (savedMusicModel !== 'yue2' || yue2Configured()) &&
+    (savedMusicModel !== 'ace-music' || aceMusic.configured)
+      ? savedMusicModel
+      : ['yue2', 'ace-music'].includes(config.musicModel)
+        ? config.musicModel
+        : 'ace-step';
   const gpuSession = createGpuSession({
     dataDir,
     endpointId: runpodSettings.endpointId,
@@ -2007,6 +2018,8 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
             throw new Error(aceHealth.message || 'ACE-Music is not configured: audio.cpp and a GGUF package are needed.');
         }
         musicModel = b.musicModel;
+        savedProviders.musicModel = musicModel;
+        saveProviderSettings();
         json(res, 200, { ...(await checkHealth()), musicModel });
         return;
       }
@@ -2015,7 +2028,7 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
         const b = await bodyOf(req);
         aceMusic.setModel(String(b.model || ''));
         savedProviders.aceMusicModel = aceMusic.model;
-        fs.writeFileSync(providerFile, JSON.stringify(savedProviders, null, 2));
+        saveProviderSettings();
         json(res, 200, { ...(await checkHealth()), musicModel });
         return;
       }
