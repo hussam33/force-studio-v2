@@ -102,7 +102,7 @@ export function validateInput(body) {
     guidance: decimal('guidance', 2, 1, 5),
     creativity: decimal('creativity', 0.85, 0.5, 1.3),
   };
-  if (!['ace-step', 'yue2'].includes(input.musicModel)) throw new Error('Invalid music model.');
+  if (!['ace-step', 'yue2', 'ace-music'].includes(input.musicModel)) throw new Error('Invalid music model.');
   if (input.musicModel === 'yue2') {
     // Rules: YuE2 writes a melody-and-chords plan (ABC) before it sings; the plan can be edited and passed back. It always sings, has no LoRA or reference audio.
     if (body.loraId || body.referenceId) throw new Error('YuE2 does not support LoRA or reference audio.');

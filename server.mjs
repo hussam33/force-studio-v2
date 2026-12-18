@@ -41,6 +41,7 @@ import { createLoraTrainer } from './lora-trainer.mjs';
 import { createVastComfyBackend } from './vast-comfy-backend.mjs';
 import { createComfyYue2 } from './comfy-yue2.mjs';
 import { createComfyLauncher } from './comfy-launcher.mjs';
+import { createAceMusic } from './ace-music.mjs';
 import { createProviderSecrets } from './provider-secrets.mjs';
 import { createModelSetup } from './model-setup.mjs';
 import { createYue2Models } from './yue2-models.mjs';
@@ -294,6 +295,12 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     },
     { dataDir, log: message => console.log('[ComfyUI] ' + message) }
   );
+  // ACE-Music V1 Flash through audio.cpp (GGUF Q8_0 / F16): a separate local engine, chosen in the composer.
+  // Rules: the selected package is remembered in providers.json so a restart opens on the same one.
+  const aceMusic = createAceMusic(
+    { ...(config.aceMusic || {}), ...(savedProviders.aceMusicModel ? { model: savedProviders.aceMusicModel } : {}) },
+    { dataDir, log: message => console.log('[ACE-Music] ' + message) }
+  );
   // Rules: on this PC yue2.cpp handles generation when configured; SheetSage2 in the Python worker transcribes covers first.
   // Songs started with Python (no remote.engine) keep being followed by the Python backend.
   const yue2Python = createLocalYue2(config.yue2?.local, { dataDir });
@@ -416,7 +423,7 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     throw new Error('YuE2 is not configured: the RunPod endpoint and the PC Python are missing.');
   }
   // The studio opens on YuE2 (src/DEFAULT_CONFIG says so); a bare createStudio() config keeps ACE-Step.
-  let musicModel = config.musicModel === 'yue2' ? 'yue2' : 'ace-step';
+  let musicModel = ['yue2', 'ace-music'].includes(config.musicModel) ? config.musicModel : 'ace-step';
   const gpuSession = createGpuSession({
     dataDir,
     endpointId: runpodSettings.endpointId,
@@ -812,12 +819,17 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
       broadcast();
       return health;
     }
+    if (musicModel === 'ace-music') {
+      const measured = aceMusic.health();
+      health = { ...measured, backend: 'ace-music', message: measured.message || '' };
+      broadcast();
+      return health;
+    }
     if (generationBackend === 'runpod') {
       health = await runpod.health();
       broadcast();
       return health;
-    }
-    if (generationBackend === 'vast' && !vast.connected && vastSettings.instanceId) {
+    }    if (generationBackend === 'vast' && !vast.connected && vastSettings.instanceId) {
       try {
         await vast.connect(vastSettings.instanceId);
       } catch (e) {
@@ -1018,10 +1030,12 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
       if (Date.now() - lastHealth > 20000) await checkHealth();
       const active = db.jobs.filter(j => !TERMINAL.has(j.status));
       if (!active.length) return;
-      for (const job of active.filter(j => ['runpod', 'yue2'].includes(j.backend))) {
-        const remoteBackend = job.backend === 'yue2' ? yue2Host(job.remote?.host) : runpod;
+      for (const job of active.filter(j => ['runpod', 'yue2', 'ace-music'].includes(j.backend))) {
+        const remoteBackend = job.backend === 'yue2' ? yue2Host(job.remote?.host) : job.backend === 'ace-music' ? aceMusic : runpod;
         const provider =
-          job.backend === 'yue2'
+          job.backend === 'ace-music'
+            ? 'ACE-Music'
+            : job.backend === 'yue2'
             ? job.remote?.engine === 'comfy'
               ? 'ComfyUI'
               : job.remote?.host === 'local'
@@ -1193,7 +1207,7 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
           );
         }
       }
-      const local = active.filter(j => !['runpod', 'yue2'].includes(j.backend));
+      const local = active.filter(j => !['runpod', 'yue2', 'ace-music'].includes(j.backend));
       if (!local.length) return;
       const queue = await comfy('/queue');
       for (const job of local) {
@@ -1271,12 +1285,15 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
   async function submit(input, referenceAudio = null, parentId = null, workspaceId = GENERAL, extra = {}) {
     if (input.musicModel !== musicModel)
       throw new Error('The model has changed: select it again before generating.');
-    const selectedBackend = musicModel === 'yue2' ? 'yue2' : generationBackend;
+    const selectedBackend =
+      musicModel === 'yue2' ? 'yue2' : musicModel === 'ace-music' ? 'ace-music' : generationBackend;
     if (selectedBackend === 'yue2') {
       pickYue2Host(input.yueHost);
       if (referenceAudio || extra.rework || parentId)
         throw new Error('YuE2 creates new songs: remix and new voice are not available.');
     }
+    if (selectedBackend === 'ace-music' && (referenceAudio || extra.rework || parentId))
+      throw new Error('ACE-Music creates new songs from a description: remix and new voice are not available with it.');
     const yueHost = selectedBackend === 'yue2' ? pickYue2Host(input.yueHost) : null;
     if (yueHost) yueAdapterFields(input.yueAdapters, yueHost); // refuse missing LoRA before any job is created
     if (yueHost && input.yueHarmony && !input.abc) harmonyField(input.yueHarmony, input.lyrics); // and lyrics without sections to follow
@@ -1292,7 +1309,7 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     }
     if (input.finish === 'final' && selectedBackend === 'runpod' && runpodSettings.sftReady !== true)
       throw new Error('The final model (SFT) is not installed on RunPod yet.');
-    if (input.finish === 'final' && selectedBackend !== 'runpod')
+    if (input.finish === 'final' && selectedBackend !== 'runpod' && selectedBackend !== 'ace-music')
       throw new Error('Final quality (SFT) requires RunPod.');
     if (extra.rework && selectedBackend !== 'runpod')
       throw new Error('Remix and regenerating a part require RunPod.');
@@ -1312,11 +1329,14 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     if (yueHost === 'local') {
       const localHealth = await yue2Local.health();
       if (!localHealth.ready) throw new Error(localHealth.message);
+    } else if (selectedBackend === 'ace-music') {
+      const aceHealth = aceMusic.health();
+      if (!aceHealth.ready) throw new Error(aceHealth.message || 'ACE-Music is not ready.');
     } else {
       if (!health.ready) await checkHealth();
       if (!health.ready) throw new Error(health.message);
     }
-    if (input.quality === 'full' && !health.fullAvailable)
+    if (input.quality === 'full' && selectedBackend !== 'ace-music' && !health.fullAvailable)
       throw new Error('Qwen 4B encoder not available. Choose Light mode.');
     if (db.jobs.filter(j => !TERMINAL.has(j.status)).length + input.variants > 12)
       throw new Error('The queue is full: wait for some songs to finish.');
@@ -1346,11 +1366,13 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
           ? yueHost === 'local'
             ? 'Opening the workflow in ComfyUI'
             : 'Sending to YuE2'
-          : generationBackend === 'runpod'
-            ? 'Sending to RunPod'
-            : generationBackend === 'vast'
-              ? 'Sending through Vast.ai'
-              : 'Sending to ComfyUI',
+          : selectedBackend === 'ace-music'
+            ? 'Starting audio.cpp'
+            : generationBackend === 'runpod'
+              ? 'Sending to RunPod'
+              : generationBackend === 'vast'
+                ? 'Sending through Vast.ai'
+                : 'Sending to ComfyUI',
       createdAt: new Date().toISOString(),
       favorite: false,
       archived: extra.rework?.mode === 'layer',
@@ -1389,6 +1411,15 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
             status: 'queued',
             phase: yueHost === 'local' ? 'Queued in ComfyUI' : 'Queued YuE2',
           });
+          continue;
+        }
+        if (job.backend === 'ace-music') {
+          try {
+            aceMusic.submit(job);
+            change(job, { status: 'running', phase: 'Generating on the PC' });
+          } catch (error) {
+            change(job, { status: 'failed', phase: 'ACE-Music error', error: error.message });
+          }
           continue;
         }
         const source = extra.rework ? { audio: `ForceStudioV2/${job.id}.mp3`, denoise: extra.rework.denoise } : null;
@@ -1931,6 +1962,9 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
           yue2Comfy: comfyEngine,
           comfy: { ...comfyLauncher.snapshot(), url: localComfyUrl },
           yue2MelodyFreedom: yue2Cpp.configured,
+          // ACE-Music (audio.cpp): the local GGUF engine, its packages and the selected one.
+          aceMusic: aceMusic.snapshot(),
+          aceMusicConfigured: aceMusic.configured,
           yue2Lora: yue2Adapters.available || yue2Cpp.remote === true,
           yue2EngineRestart: yue2Cpp.configured && !yue2Cpp.remote,
           yue2LoraRunpod: !!yue2Settings.endpointId,
@@ -1964,10 +1998,24 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
       }
       if (req.method === 'POST' && url.pathname === '/api/generation/model') {
         const b = await bodyOf(req);
-        if (!['ace-step', 'yue2'].includes(b.musicModel)) throw new Error('Invalid music model.');
+        if (!['ace-step', 'yue2', 'ace-music'].includes(b.musicModel)) throw new Error('Invalid music model.');
         if (b.musicModel === 'yue2' && !yue2Configured())
           throw new Error('YuE2 is not configured: the RunPod endpoint and the PC Python are missing.');
+        if (b.musicModel === 'ace-music') {
+          const aceHealth = aceMusic.health();
+          if (!aceHealth.online)
+            throw new Error(aceHealth.message || 'ACE-Music is not configured: audio.cpp and a GGUF package are needed.');
+        }
         musicModel = b.musicModel;
+        json(res, 200, { ...(await checkHealth()), musicModel });
+        return;
+      }
+      // ACE-Music: pick the GGUF package (Q8_0 or F16) used for the next songs.
+      if (req.method === 'POST' && url.pathname === '/api/ace-music/model') {
+        const b = await bodyOf(req);
+        aceMusic.setModel(String(b.model || ''));
+        savedProviders.aceMusicModel = aceMusic.model;
+        fs.writeFileSync(providerFile, JSON.stringify(savedProviders, null, 2));
         json(res, 200, { ...(await checkHealth()), musicModel });
         return;
       }
@@ -3247,8 +3295,8 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
             return;
           }
           if (job.status === 'submitting') throw new Error('Wait for the job to be sent.');
-          if (['runpod', 'yue2'].includes(job.backend)) {
-            await (job.backend === 'yue2' ? yue2Host(job.remote?.host) : runpod).cancel(job);
+          if (['runpod', 'yue2', 'ace-music'].includes(job.backend)) {
+            await (job.backend === 'yue2' ? yue2Host(job.remote?.host) : job.backend === 'ace-music' ? aceMusic : runpod).cancel(job);
             change(job, { cancelRequested: true, status: 'cancelling', phase: 'Cancelling…' });
             json(res, 200, job);
             return;

@@ -552,6 +552,7 @@ function render() {
     }
   }
   paintAceModelPicker();
+  paintAceMusicModelPicker();
   const version = $('#app-version');
   if (version && state.version) version.textContent = 'v' + state.version;
   renderLocalModelSetup();
@@ -568,15 +569,19 @@ function render() {
   }
   const h = state.health;
   const yue2 = h.musicModel === 'yue2';
-  $('#music-model').value = yue2 ? 'yue2' : 'ace-step';
-  $('#engine-model').textContent = yue2 ? 'YuE2-3B' : 'ACE-Step 1.5 XL Turbo';
+  const aceMusicOn = h.musicModel === 'ace-music';
+  $('#music-model').value = yue2 ? 'yue2' : aceMusicOn ? 'ace-music' : 'ace-step';
+  $('#engine-model').textContent = yue2 ? 'YuE2-3B' : aceMusicOn ? 'ACE-Music V1 Flash' : 'ACE-Step 1.5 XL Turbo';
   $('#music-model-note').textContent = yue2
     ? 'YuE2 · made by ComfyUI on this PC with its YuE2 nodes. It can write the melody and chords first (a plan you can edit), then sing the lyrics. No remix or reference audio.'
-    : 'ACE-Step · uses ComfyUI on this PC, RunPod or Vast.ai, and the LoRAs trained with this model.';
-  $('#lora-select').disabled = yue2;
-  if (yue2) $('#lora-select').value = '';
+    : aceMusicOn
+      ? 'ACE-Music · runs on this PC through audio.cpp with the GGUF package chosen above. A caption and optional lyrics become the whole song in one pass; no remix or reference audio.'
+      : 'ACE-Step · uses ComfyUI on this PC, RunPod or Vast.ai, and the LoRAs trained with this model.';
+  $('#lora-select').disabled = yue2 || aceMusicOn;
+  if (yue2 || aceMusicOn) $('#lora-select').value = '';
   syncLoraScale();
-  $('#quality').disabled = yue2;
+  $('#quality').disabled = yue2 || aceMusicOn;
+  paintAceMusicRows(aceMusicOn);
   const session = state.gpuSession || { active: false, phase: 'off' };
   $('#gpu-session').hidden = h.backend !== 'runpod' && !session.active;
   $('#gpu-session-toggle').textContent = session.active ? 'End GPU session' : 'Start GPU session · 30 min';
@@ -587,28 +592,34 @@ function render() {
       : 'Keeps a GPU on for 30 minutes. It uses credit even between songs.');
   $('#engine-location').textContent = yue2
     ? 'YuE2 · PC or RunPod'
-    : h.backend === 'runpod'
-      ? 'RunPod GPU'
-      : h.backend === 'vast'
-        ? 'Vast.ai GPU'
-        : 'your computer';
-  if (h.backend && h.backend !== 'yue2') $('#generation-backend').value = h.backend;
+    : aceMusicOn
+      ? 'audio.cpp · your computer'
+      : h.backend === 'runpod'
+        ? 'RunPod GPU'
+        : h.backend === 'vast'
+          ? 'Vast.ai GPU'
+          : 'your computer';
+  if (['local', 'runpod', 'vast'].includes(h.backend)) $('#generation-backend').value = h.backend;
   $('#generation-note').textContent = yue2
     ? 'YuE2 runs on this PC: the app starts ComfyUI and opens its two YuE2 workflows in the background.'
-    : h.backend === 'runpod'
-      ? 'Generation uses your RunPod account and credits.'
-      : h.backend === 'vast'
-        ? 'Connected to your existing Vast.ai instance.'
-        : 'Generation runs on your computer with ComfyUI.';
+    : aceMusicOn
+      ? 'ACE-Music runs on this PC through audio.cpp (GGUF Q8_0 or F16).'
+      : h.backend === 'runpod'
+        ? 'Generation uses your RunPod account and credits.'
+        : h.backend === 'vast'
+          ? 'Connected to your existing Vast.ai instance.'
+          : 'Generation runs on your computer with ComfyUI.';
   $('#connection').classList.toggle('offline', !h.ready);
   $('#connection span').textContent = h.ready
     ? yue2
       ? 'YuE2 available'
-      : h.backend === 'runpod'
-        ? 'RunPod ready'
-        : h.backend === 'vast'
-          ? 'Vast.ai connected'
-          : 'Engine connected'
+      : aceMusicOn
+        ? 'ACE-Music ready'
+        : h.backend === 'runpod'
+          ? 'RunPod ready'
+          : h.backend === 'vast'
+            ? 'Vast.ai connected'
+            : 'Engine connected'
     : h.online
       ? 'Check installed models'
       : 'Engine offline';
@@ -727,6 +738,8 @@ async function action(name, id) {
     }
     if (name === 'reuse') {
       if (j.input.musicModel === 'yue2' && state.health.musicModel !== 'yue2') await selectMusicModel('yue2');
+      if (j.input.musicModel === 'ace-music' && state.health.musicModel !== 'ace-music')
+        await selectMusicModel('ace-music');
       fillInput({ ...j.input, durationMode: j.input.durationMode || 'manual', title: j.title, seed: -1 });
       // Rules: a YuE2 song also brings back its plan (melody and chords) and, for a cover, its original song: no GPU spent to redo them.
       if (j.input.musicModel === 'yue2') await yue.loadFromJob(j, { keepForm: true });
@@ -1194,7 +1207,18 @@ function renderLocalModelSetup() {
 }
 async function refreshProviderSettings() {
   const config = await api('/api/config');
+  const aceMusicInfo = config.aceMusic || {};
+  const aceMusicStatus = document.getElementById('ace-music-status');
+  if (aceMusicStatus) {
+    const lines = [aceMusicInfo.bin ? `audio.cpp: ${aceMusicInfo.bin}` : 'audio.cpp: not found'];
+    for (const m of aceMusicInfo.models || []) {
+      lines.push(`${m.label}: ${m.present ? Math.round((m.bytes / 1e9) * 10) / 10 + ' GB' : 'missing'}`);
+    }
+    if (aceMusicInfo.message) lines.push(aceMusicInfo.message);
+    aceMusicStatus.textContent = lines.join(' · ');
+  }
   $('#music-model option[value="yue2"]').disabled = !config.yue2Configured;
+  $('#music-model option[value="ace-music"]').disabled = !config.aceMusicConfigured;
   yue.setConfig(config);
   $('#music-model').value = config.musicModel || 'ace-step';
   const providers = config.providers || {};
@@ -1977,3 +2001,61 @@ if (forceMusicButton)
   forceMusicButton.addEventListener('click', () => {
     window.open('https://soundcloud.com/hussamalshehri8888', '_blank', 'noopener');
   });
+
+/* ---------- ACE-Music (audio.cpp, GGUF Q8_0 / F16): package picker and form rows ---------- */
+function paintAceMusicModelPicker() {
+  const bar = $('#ace-music-model-bar');
+  if (!bar) return;
+  const health = state.health || {};
+  const on = health.musicModel === 'ace-music';
+  bar.hidden = !on;
+  if (!on) return;
+  const select = $('#ace-music-model');
+  if (!select) return;
+  const models = Array.isArray(health.models) ? health.models : [];
+  const key = models.map(m => `${m.id}:${m.present}`).join('|');
+  if (select.dataset.list !== key) {
+    select.dataset.list = key;
+    select.replaceChildren(
+      ...models.map(m => {
+        const size = Math.round((m.bytes / 1e9) * 10) / 10;
+        const option = new Option(`${m.label} — ${m.present ? size + ' GB' : 'not downloaded'}`, m.id);
+        option.disabled = !m.present;
+        return option;
+      })
+    );
+  }
+  if (health.model) select.value = health.model;
+  const note = $('#ace-music-model-note');
+  const current = models.find(m => m.id === health.model);
+  if (note) note.textContent = current?.hint || 'Used by the next songs.';
+}
+const aceMusicModelSelect = $('#ace-music-model');
+if (aceMusicModelSelect)
+  aceMusicModelSelect.addEventListener('change', async event => {
+    const select = event.target;
+    select.disabled = true;
+    try {
+      state.health = await api('/api/ace-music/model', 'POST', { model: select.value });
+      render();
+    } catch (e) {
+      toast(e.message);
+      render();
+    } finally {
+      select.disabled = false;
+    }
+  });
+
+/** ACE-Music is described by a caption: the ACE-Step-only Advanced rows are hidden while it is selected. */
+function paintAceMusicRows(on) {
+  const hide = on;
+  const rows = ['bpm', 'timesignature', 'keyscale', 'vocal', 'avoid', 'ref-pick', 'lora-select', 'lora-scale', 'style-slider', 'quality', 'finish'];
+  for (const id of rows) {
+    const el = document.getElementById(id);
+    if (el) el.closest('.opt-row')?.toggleAttribute('hidden', hide);
+  }
+  for (const id of ['auto-note', 'vocal-note', 'finish-note', 'ref-note', 'lora-scale-note']) {
+    const el = document.getElementById(id);
+    if (el) el.toggleAttribute('hidden', hide);
+  }
+}

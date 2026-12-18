@@ -1,11 +1,12 @@
 # Force Studio v2
 
-A local music studio for **ComfyUI**, with two engines you can switch per song:
+A local music studio for **ComfyUI** and **audio.cpp**, with three engines you can switch per song:
 
 | Engine | Model files | What it is for |
 | --- | --- | --- |
 | **YuE2-3B** | `yue2_3b_bf16.safetensors` | writes melody and chords (an editable ABC plan), then sings the lyrics |
 | **ACE-Step 1.5** | `acestep_v1.5_turbo` (4.5 GB) or `acestep_v1.5_xl_turbo_bf16` (9.3 GB), `qwen_0.6b`/`qwen_1.7b`/`qwen_4b` encoders, `ace_1.5_vae` | fast full songs from a style description and lyrics |
+| **ACE-Music V1 Flash** | `ace-music-v1-flash-q8_0.gguf` (6.77 GB) or `ace-music-v1-flash-f16.gguf` (10.30 GB) | full song from a caption and optional lyrics, through [audio.cpp](https://github.com/0xShug0/audio.cpp) |
 
 The diffusion model is chosen in the composer; the planner encoder is paired automatically (1.7B for the
 standard turbo model, 4B for XL). Two ComfyUI workflows drive YuE2:
@@ -63,11 +64,46 @@ at a model folder of its own:
 | ACE-Step 1.5 XL | `acestep_v1.5_xl_turbo_bf16.safetensors` | `models/unet` |
 | ACE-Step encoders | `qwen_0.6b_ace15`, `qwen_1.7b_ace15` (and `qwen_4b_ace15` for XL) | `models/text_encoders` |
 | ACE-Step VAE | `ace_1.5_vae.safetensors` | `models/vae` |
+| ACE-Music V1 Flash | `ace-music-v1-flash-q8_0.gguf` / `ace-music-v1-flash-f16.gguf` | `%LOCALAPPDATA%\ForceStudioV2\data\models\ace-music` |
 
 Tell the studio where ComfyUI is once, in **Provider settings → This PC · ComfyUI**: the API URL and the folder
 that holds `models`. *Check model files* then reports what is present or missing.
 
 ![Provider settings: ComfyUI address, folder and workflows](docs/screenshots/model-location.png)
+
+## ACE-Music V1 Flash (GGUF)
+
+ACE-Music runs on this PC through **audio.cpp** (`audiocpp_cli.exe`), outside ComfyUI. Pick it in **Music model**
+and choose the package in the **MODEL** bar above the composer:
+
+| Package | Size | GPU memory | Notes |
+| --- | ---: | --- | --- |
+| **Q8_0** (default) | 6.77 GB | about 6.5 GB with the memory saver | recommended; best lyric coverage |
+| **F16** | 10.30 GB | about 12 GB | full precision; needs a larger card |
+
+The weights come from [audio-cpp/ACE-Music-V1-Flash-GGUF](https://huggingface.co/audio-cpp/ACE-Music-V1-Flash-GGUF)
+(ACE Music V1 Flash Community License — keep the ACE Music attribution).
+
+Where things go:
+
+- `audiocpp_cli.exe` and its DLLs: `%LOCALAPPDATA%\ForceStudioV2\data\audio-cpp\` (the
+  [audio.cpp v0.9.8-mr3-acemusic Windows build](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8-mr3-acemusic))
+- `ace-music-v1-flash-q8_0.gguf` and/or `ace-music-v1-flash-f16.gguf`:
+  `%LOCALAPPDATA%\ForceStudioV2\data\models\ace-music\`
+- A CUDA 12 runtime (`cudart64_12.dll`, `cublas64_12.dll`) is needed by the Windows build; the studio reuses the
+  one that a ComfyUI/torch installation on the same PC already has, or the studio's own folder.
+
+What it supports: a caption (**Describe your sound**), optional **lyrics**, **instrumental** or vocal, duration and
+seed. Remix and reference audio are not available with this engine; the title and duration work as usual. The
+studio runs **one ACE-Music song at a time** (each process loads the whole model), so extra variants wait in line.
+The memory saver is on by default.
+
+GPU notes: the audio.cpp folder's own DLLs decide the backend — `ggml-cuda.dll` means CUDA, `ggml-vulkan.dll`
+means Vulkan. On some cards the Q8 package can hit a CUDA kernel error while F16 runs fine; when that happens the
+studio retries that song once with F16 (if it is downloaded) and says so in the progress line. On a Vulkan build
+with a laptop iGPU, the studio picks the discrete GPU automatically; a Vulkan build that runs out of memory on an
+8 GB card can be swapped for the CUDA build in the same folder. A 10-second Q8 song on the 8 GB laptop this was
+tested on took about 3.5 minutes.
 
 ## Force Music
 
@@ -107,6 +143,11 @@ copied over automatically.
 - **Models** in ComfyUI:
   - `yue2_3b_int8_convrot.safetensors` in `models/checkpoints`
   - `sheetsage2_bf16.safetensors` in `models/audio_encoders` (Music Cover)
+- **ACE-Music V1 Flash** (optional, its own engine): `audiocpp_cli.exe` from
+  [audio.cpp](https://github.com/0xShug0/audio.cpp/releases/tag/v0.9.8-mr3-acemusic) in
+  `%LOCALAPPDATA%\ForceStudioV2\data\audio-cpp`, and `ace-music-v1-flash-q8_0.gguf` and/or
+  `ace-music-v1-flash-f16.gguf` in `%LOCALAPPDATA%\ForceStudioV2\data\models\ace-music`. The Windows CUDA build
+  finds the CUDA 12 runtime in a nearby ComfyUI/torch installation.
 - **FFmpeg** on `PATH`.
 
 If ComfyUI is already running, the app reuses it and only installs the workflows. To point the app at a
