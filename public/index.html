@@ -36,6 +36,11 @@
     <header class="topbar"><div><span class="breadcrumb">Workspace</span><span class="slash">/</span><span id="view-name">Create music</span></div><button id="connection" class="connection" title="Check the connection"><i></i><span>Connection…</span></button></header>
     <main class="main-layout">
       <section class="composer" aria-labelledby="composer-title">
+        <div class="music-model-row">
+          <label class="section-eyebrow" for="music-model">MUSIC MODEL</label>
+          <select id="music-model" name="musicModel"><option value="ace-step">ACE-Step 1.5</option><option value="ace-music">ACE-Music V1 Flash (GGUF)</option><option value="yue2">YuE2-3B</option></select>
+        </div>
+        <p id="music-model-note" class="field-hint">YuE2 is made by ComfyUI on this PC with its native YuE2 nodes: it can write the melody and chords first, then sing. The app starts ComfyUI for you and opens the “YuE2 · Text to Music” and “YuE2 · Music Cover” workflows in its list.</p>
         <div id="yue-model-bar" class="yue-model-bar" hidden>
           <label class="section-eyebrow" for="yue-checkpoint">MODEL</label>
           <select id="yue-checkpoint" aria-label="YuE2 model file used for the next songs"></select>
@@ -47,15 +52,13 @@
           <span id="ace-model-note" class="field-hint"></span>
         </div>
         <div id="ace-music-model-bar" class="yue-model-bar" hidden>
-          <label class="section-eyebrow" for="ace-music-model">MODEL</label>
+          <label class="section-eyebrow" for="ace-music-model">PACKAGE</label>
           <select id="ace-music-model" aria-label="ACE-Music package used for the next songs"></select>
           <span id="ace-music-model-note" class="field-hint"></span>
         </div>
         <div class="section-eyebrow">01 / COMPOSE</div><h1 id="composer-title">A new idea.</h1><p class="muted composer-intro">You imagine. The music takes shape.</p>
         <div class="create-tabs segmented" role="tablist" aria-label="How do you want to create"><button type="button" role="tab" data-create-tab="custom" class="selected" aria-selected="true">Custom</button><button type="button" role="tab" data-create-tab="remix" aria-selected="false">Remix</button><button type="button" role="tab" data-create-tab="edit" aria-selected="false">Edit</button></div>
         <form id="create-form" class="create-pane" data-pane="custom">
-          <label for="music-model">Music model</label><select id="music-model" name="musicModel"><option value="ace-step">ACE-Step 1.5</option><option value="ace-music">ACE-Music V1 Flash (GGUF)</option><option value="yue2">YuE2-3B</option></select>
-          <p id="music-model-note" class="field-hint">YuE2 is made by ComfyUI on this PC with its native YuE2 nodes: it can write the melody and chords first, then sing. The app starts ComfyUI for you and opens the “YuE2 · Text to Music” and “YuE2 · Music Cover” workflows in its list.</p>
           <section id="yue-mode-box" class="yue-mode" hidden>
             <div class="segmented yue-mode-switch" role="group" aria-label="How melody and chords are made"><button type="button" data-yue-mode="new" class="selected" aria-pressed="true">Decide Yue2</button><button type="button" data-yue-mode="chords" aria-pressed="false">I choose the chords</button><button type="button" data-yue-mode="cover" aria-pressed="false">Reference</button></div>
             <p class="field-hint" id="yue-mode-hint">Decide Yue2: it writes the melody and chords, you choose style, lyrics and freedom. I choose the chords: you set the chord loops for each part. Reference: start from a song or a MIDI file to fix.</p>
@@ -260,6 +263,10 @@
         </form>
         <form id="rw-form" class="create-pane" data-pane="rework" hidden>
           <p id="rw-intro" class="field-hint"></p>
+          <div id="rw-model-notice" class="model-notice" hidden>
+            <p>ACE-Music makes new songs from a description: it cannot remix, edit or cover a song.</p>
+            <div class="model-notice-actions"><button type="button" class="pill-button" data-model-switch="yue2">Switch to YuE2-3B for a cover</button><button type="button" class="pill-button subtle" data-model-switch="ace-step">Switch to ACE-Step 1.5 for remix</button></div>
+          </div>
           <label for="rw-source">Starting song</label>
           <div id="rw-drop" class="rw-source"><select id="rw-source"><option value="">Choose a song from the library</option></select><label class="pill-button subtle" for="rw-upload">Upload a song</label><input id="rw-upload" type="file" accept="audio/*" hidden></div>
           <p id="rw-upload-note" class="field-hint">You can also drag a file here (WAV, MP3, FLAC, M4A, OGG · up to 150 MB). The uploaded song is added to the library. Only use audio you have the rights to.</p>

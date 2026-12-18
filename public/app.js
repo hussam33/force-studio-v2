@@ -149,6 +149,8 @@ function toast(message) {
 }
 function getInput() {
   const d = Object.fromEntries(new FormData(form));
+  // The Music model selector lives above the tabs (outside the form) so it works on every tab.
+  d.musicModel = $('#music-model').value;
   d.loraScale = Number($('#lora-scale').value);
   for (const key of ['duration', 'variants', 'bpm', 'seed', 'guidance', 'creativity'])
     d[key] = Number(d[key]);
@@ -575,7 +577,7 @@ function render() {
   $('#music-model-note').textContent = yue2
     ? 'YuE2 · made by ComfyUI on this PC with its YuE2 nodes. It can write the melody and chords first (a plan you can edit), then sing the lyrics. No remix or reference audio.'
     : aceMusicOn
-      ? 'ACE-Music · runs on this PC through audio.cpp with the GGUF package chosen above. A caption and optional lyrics become the whole song in one pass; no remix or reference audio.'
+      ? 'ACE-Music · runs on this PC through audio.cpp with the GGUF package chosen under PACKAGE. A caption and optional lyrics become the whole song in one pass; no remix or reference audio.'
       : 'ACE-Step · uses ComfyUI on this PC, RunPod or Vast.ai, and the LoRAs trained with this model.';
   $('#lora-select').disabled = yue2 || aceMusicOn;
   if (yue2 || aceMusicOn) $('#lora-select').value = '';
@@ -1579,11 +1581,27 @@ $('#music-model').addEventListener('change', async event => {
   try {
     state.health = await api('/api/generation/model', 'POST', { musicModel: select.value });
     render();
+    create.applyReworkMode?.();
   } catch (e) {
     toast(e.message);
     render();
   } finally {
     select.disabled = false;
+  }
+});
+// "Switch to YuE2 for a cover" / "Switch to ACE-Step for remix" inside the Remix/Edit note.
+document.addEventListener('click', async event => {
+  const button = event.target.closest?.('[data-model-switch]');
+  if (!button) return;
+  button.disabled = true;
+  try {
+    state.health = await api('/api/generation/model', 'POST', { musicModel: button.dataset.modelSwitch });
+    render();
+    create.applyReworkMode?.();
+  } catch (e) {
+    toast(e.message);
+  } finally {
+    button.disabled = false;
   }
 });
 function syncYue2Remote() {

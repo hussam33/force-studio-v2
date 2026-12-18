@@ -599,7 +599,15 @@ export function initCreateUi({
     // Rules: YuE2 has no audio-to-audio remix: a remix there is a cover (melody transcribed, sung again), and a
     // single section cannot be changed at all. Say it before the button is pressed.
     const yue2Model = state().health?.musicModel === 'yue2';
-    if (yue2Model) {
+    const aceMusicModel = state().health?.musicModel === 'ace-music';
+    const notice = document.getElementById('rw-model-notice');
+    if (notice) notice.hidden = !aceMusicModel;
+    if (aceMusicModel) {
+      $('#rw-go').disabled = true;
+      $('#rw-go-label').textContent = part ? 'Not available with ACE-Music' : 'Not available with ACE-Music';
+      for (const id of ['rw-finish', 'rw-avoid'])
+        document.getElementById(id)?.closest('.opt-row')?.setAttribute('hidden', '');
+    } else if (yue2Model) {
       $('#rw-intro').textContent = part
         ? 'YuE2 cannot change a single part of a song: it sings the whole song again. Open Remix to make a cover of this song.'
         : 'YuE2 makes a cover of this song: it reads the melody from the audio and sings it again with the new style and words. The original is not touched.';
@@ -937,6 +945,7 @@ export function initCreateUi({
     syncSlider,
     refresh,
     selectTab,
+    applyReworkMode,
     openRework,
     saveFromJob,
     setReference(id, name) {
