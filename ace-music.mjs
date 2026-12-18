@@ -65,6 +65,26 @@ function findCli(settings, dataDir) {
   return '';
 }
 
+/** Every CLI found under the data folder (a CUDA build and a Vulkan build can sit side by side). */
+function findCliBuilds(dataDir) {
+  const roots = [path.join(dataDir, 'audio-cpp'), path.join(dataDir, 'audio.cpp'), dataDir, process.cwd()];
+  const seen = new Set();
+  const builds = [];
+  for (const root of roots) {
+    if (!root) continue;
+    const found = [];
+    walk(root, 4, CLI_NAME, found);
+    for (const bin of found) {
+      const key = path.resolve(bin).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      builds.push({ bin, backend: detectBackend(bin) });
+      if (builds.length >= 4) return builds;
+    }
+  }
+  return builds;
+}
+
 /**
  * The backend that the CLI folder actually carries (ggml-cuda.dll or ggml-vulkan.dll). A folder with neither
  * falls back to CPU.
@@ -199,8 +219,25 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
     return list.find(m => m.id === selected) || list[0];
   }
 
+  // Builds that worked, by package: after a retry succeeds the next song starts on that build directly.
+  const preferredBins = new Map();
+
+  /**
+   * Which audio.cpp build to use for a package when several sit under the data folder. Q8 runs on the Vulkan
+   * build where the CUDA build's Q8 kernel crashes (8 GB Ada laptops), F16 runs on the CUDA build because the
+   * Vulkan build needs more memory than an 8 GB card has. A single build is always used as it is.
+   */
+  function binFor(modelId) {
+    const remembered = preferredBins.get(modelId);
+    if (remembered && fs.existsSync(remembered)) return remembered;
+    const builds = findCliBuilds(dataDir);
+    const wanted = modelId === 'q8_0' ? 'vulkan' : 'cuda';
+    const pick = builds.find(build => build.backend === wanted) || builds.find(build => build.backend !== 'cpu');
+    return pick ? pick.bin : findCli(settings, dataDir);
+  }
+
   function health() {
-    const bin = findCli(settings, dataDir);
+    const bin = binFor(selected);
     const list = models();
     const model = current();
     const any = list.some(m => m.present);
@@ -249,14 +286,14 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
 
   /** Queue one song. Returns at once: progress is read from the log and asked with status(). */
   function submit(job) {
-    const bin = findCli(settings, dataDir);
-    const model = current();
+    if (!job.aceModel) job.aceModel = selected;
+    const bin = job.aceCli && fs.existsSync(job.aceCli) ? job.aceCli : binFor(job.aceModel);
+    const model = models().find(m => m.id === job.aceModel && m.present) || current();
     if (!bin) throw new Error('audio.cpp (audiocpp_cli) was not found.');
     if (!model?.present) throw new Error('The ACE-Music model file is not downloaded yet.');
+    if (!job.aceCli) job.aceCli = bin;
     const folder = jobFolder(job.id);
     fs.mkdirSync(folder, { recursive: true });
-    // Pin the package for this song: a later pick in the composer only affects new songs.
-    if (!job.aceModel) job.aceModel = selected;
     running.set(job.id, { child: null, status: 'queued', text: 'Waiting in the queue', startedAt: Date.now(), error: null });
     queue.push(job);
     startNext();
@@ -268,12 +305,12 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
     const id = job.id;
     const folder = jobFolder(id);
     fs.mkdirSync(folder, { recursive: true });
-    const bin = findCli(settings, dataDir);
+    const bin = job.aceCli && fs.existsSync(job.aceCli) ? job.aceCli : binFor(job.aceModel || selected);
     const chosenId = job.aceModel || selected;
     const model = models().find(m => m.id === chosenId && m.present) || current();
     if (!bin) throw new Error('audio.cpp (audiocpp_cli) was not found.');
     if (!model?.present) throw new Error('The ACE-Music model file is not downloaded yet.');
-    const backend = backendSetting === 'auto' ? detectBackend(bin) : backendSetting;
+    const backend = backendSetting === 'auto' || job.aceCli ? detectBackend(bin) : backendSetting;
     const device = resolveDevice(bin, backend, dataDir);
     // The queued placeholder becomes the running job.
     const queued = running.get(id);
@@ -305,8 +342,9 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
     if (job.input.language && job.input.language !== 'auto' && job.input.language !== 'unknown' && !job.input.instrumental)
       args.push('--request-option', `language=${job.input.language}`);
     if (job.input.yueVariation !== undefined) args.push('--request-option', `loop_depth=${Math.min(3, Math.max(1, 1 + Math.round(job.input.yueVariation * 2)))}`);
-    // The v0.9.8 release takes a boolean mem_saver and has no perf_mode; newer builds accept the same true.
-    if (memSaver !== 'off') args.push('--session-option', 'ace_music.mem_saver=true');
+    // The v0.9.8 CLI only honours the unprefixed key (the "ace_music." form is parsed but ignored there),
+    // and takes a boolean; newer builds accept the same unprefixed true.
+    if (memSaver !== 'off') args.push('--session-option', 'mem_saver=true');
     if (device !== null) args.push('--device', String(device));
     const entry = { child: null, status: 'running', text: 'Starting audio.cpp', wav, startedAt: Date.now(), error: null };
     const logFile = path.join(folder, 'cli.log');
@@ -365,24 +403,45 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
         remember(id, { status: 'CANCELLED' });
         running.delete(id);
       } else if (code === 0 && fs.existsSync(wav) && fs.statSync(wav).size > 2000) {
+        preferredBins.set(model.id, bin);
         remember(id, { status: 'COMPLETED', output: { wav } });
         running.delete(id);
       } else {
         const tail = fs.existsSync(logFile) ? fs.readFileSync(logFile, 'utf8').slice(-1500) : '';
         const missingRuntime = code === -1073741515 || code === 3221225781;
         const failure = `audio.cpp exited with code ${code}.${entry.error ? ' ' + entry.error : ''}${tail ? '\n' + tail : ''}`;
-        // Rules: the Q8 package can hit a CUDA kernel error on some cards while F16 runs: retry that song once
-        // with F16 when it is downloaded, instead of leaving the song failed.
+        // GPU trouble (kernel error, out of device memory) is retried: first with the other audio.cpp build
+        // (CUDA ↔ Vulkan), then Q8 with F16. A CUDA build that crashes on Q8 and a Vulkan build that fits the
+        // other way round are both common on 8 GB laptop cards.
         const gpuCrash = /CUDA error|illegal memory access|ErrorOutOfDeviceMemory|cannot reserve graph activation/i.test(
           failure
         );
-        const canRetry =
+        const otherBuild = gpuCrash && !job.aceSwitchTried
+          ? findCliBuilds(dataDir).find(build => build.backend !== detectBackend(bin) && build.backend !== 'cpu')
+          : null;
+        const canRetryWithF16 =
+          gpuCrash &&
+          !otherBuild &&
           !job.aceRetried &&
           model.id === 'q8_0' &&
-          gpuCrash &&
           models().some(m => m.id === 'f16' && m.present);
-        if (canRetry) {
-          queue.unshift({ ...job, aceModel: 'f16', aceRetried: true });
+        if (otherBuild) {
+          const retry = { ...job, aceCli: otherBuild.bin, aceSwitchTried: true };
+          queue.unshift(retry);
+          running.set(id, {
+            child: null,
+            status: 'queued',
+            text: `${detectBackend(bin).toUpperCase()} hit a GPU error · retrying on ${otherBuild.backend.toUpperCase()}`,
+            startedAt: Date.now(),
+            error: null,
+          });
+          log(
+            `ACE-Music: ${detectBackend(bin)} failed on this GPU (${failure.split('\n')[0]}); retrying on ${otherBuild.backend}.`
+          );
+        } else if (canRetryWithF16) {
+          const cuda = findCliBuilds(dataDir).find(build => build.backend === 'cuda');
+          const retry = { ...job, aceModel: 'f16', aceRetried: true, aceCli: cuda ? cuda.bin : job.aceCli || bin };
+          queue.unshift(retry);
           running.set(id, {
             child: null,
             status: 'queued',
@@ -475,7 +534,7 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
 
   return {
     get configured() {
-      const bin = findCli(settings, dataDir);
+      const bin = binFor(selected);
       return !!bin && models().some(m => m.present);
     },
     health,

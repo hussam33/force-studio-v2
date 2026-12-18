@@ -98,12 +98,14 @@ seed. Remix and reference audio are not available with this engine; the title an
 studio runs **one ACE-Music song at a time** (each process loads the whole model), so extra variants wait in line.
 The memory saver is on by default.
 
-GPU notes: the audio.cpp folder's own DLLs decide the backend — `ggml-cuda.dll` means CUDA, `ggml-vulkan.dll`
-means Vulkan. On some cards the Q8 package can hit a CUDA kernel error while F16 runs fine; when that happens the
-studio retries that song once with F16 (if it is downloaded) and says so in the progress line. On a Vulkan build
-with a laptop iGPU, the studio picks the discrete GPU automatically; a Vulkan build that runs out of memory on an
-8 GB card can be swapped for the CUDA build in the same folder. A 10-second Q8 song on the 8 GB laptop this was
-tested on took about 3.5 minutes.
+GPU notes: each audio.cpp folder carries its own DLLs — `ggml-cuda.dll` means CUDA, `ggml-vulkan.dll` means
+Vulkan. Both can sit side by side (`data\audio-cpp` for CUDA, `data\audio-cpp-vulkan` for Vulkan): the studio
+uses the Vulkan build for Q8_0 and the CUDA build for F16 when both exist, remembers the build that last worked
+for each package, and after a GPU error retries the song with the other build, then with F16. The v0.9.8 CLI
+reads the memory saver as the unprefixed `mem_saver=true` (the `ace_music.` form is ignored there). On the 8 GB
+RTX 4070 Laptop this was tested on, Q8_0 on Vulkan made a 10-second song in about 50 seconds (the CUDA build's
+Q8 kernel crashed there) and F16 on CUDA took about 49 seconds with the memory saver on. On a Vulkan build with a
+laptop iGPU the studio picks the discrete GPU automatically.
 
 ## Force Music
 
