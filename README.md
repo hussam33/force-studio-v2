@@ -133,8 +133,10 @@ The **Force Music** button in the sidebar opens the artist's SoundCloud
 4. The studio window opens on **Create**, already set to YuE2.
 
 Songs and settings live in `%LOCALAPPDATA%\ForceStudioV2\data` and survive updates. `ForceStudioV2.exe --stop`
-closes the studio. On the first run of this name, the library of the previous folder (`SonoraYuE2Studio`) is
-copied over automatically.
+closes the studio: the ComfyUI it started (with its Python processes) is stopped, the two YuE2 workflows it
+installed are taken out of ComfyUI's workflow list, and a running ACE-Music song is cancelled. A ComfyUI that was
+already running before the studio is left open. On the first run of this name, the library of the previous folder
+(`SonoraYuE2Studio`) is copied over automatically.
 
 ## Requirements
 

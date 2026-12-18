@@ -1973,6 +1973,24 @@ function buildDonateGrid() {
 buildDonateGrid();
 const donateButton = $('#donate-button');
 if (donateButton) donateButton.addEventListener('click', () => $('#donate-dialog').showModal());
+const quitButton = $('#quit-button');
+if (quitButton)
+  quitButton.addEventListener('click', async () => {
+    if (
+      !window.confirm(
+        'Quit Force Studio?\n\nThe ComfyUI it started, its Python and the YuE2 workflows it installed will be closed.'
+      )
+    )
+      return;
+    quitButton.disabled = true;
+    try {
+      await fetch('/api/shutdown', { method: 'POST', headers: { 'X-Force-Studio': '1' } });
+    } catch {
+      /* the studio is already stopping */
+    }
+    document.body.innerHTML =
+      '<main style="min-height:100vh;display:grid;place-items:center;text-align:center;font-family:system-ui,sans-serif;background:#0b0714;color:#eaf4ff"><div><h1 style="font-weight:600">Force Studio v2 has stopped</h1><p style="opacity:.7">ComfyUI and the YuE2 workflows are closed. You can close this tab.</p><p style="opacity:.7">Start Force Studio again with ForceStudioV2.exe.</p></div></main>';
+  });
 
 /* ---------- ACE-Step: choose the diffusion safetensors ComfyUI loads ---------- */
 function paintAceModelPicker() {

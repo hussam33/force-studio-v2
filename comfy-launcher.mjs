@@ -106,6 +106,16 @@ function safeRead(dir) {
   }
 }
 
+/** Whether a process with this id is alive (Windows and Unix). */
+function pidAlive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error?.code === 'EPERM';
+  }
+}
+
 /** The first candidate that really exists, with what is needed to start it. */
 export function findComfyInstall(candidates = comfyCandidates()) {
   for (const candidate of candidates) {
@@ -140,6 +150,19 @@ export function createComfyLauncher(
     install: '',
   };
   let starting = null;
+  // The ComfyUI process this studio started (also remembered across restarts, so a studio that is closed
+  // after a restart still stops the ComfyUI it started earlier and not one the user had open already).
+  const markerFile = path.join(dataDir, 'comfy', 'started.json');
+  let startedPid = 0;
+  try {
+    const marker = JSON.parse(fs.readFileSync(markerFile, 'utf8'));
+    if (marker?.pid && pidAlive(marker.pid)) {
+      startedPid = Number(marker.pid);
+      state.started = true;
+    } else fs.rmSync(markerFile, { force: true });
+  } catch {
+    /* no previous start */
+  }
 
   async function ping(timeout = 2000) {
     try {
@@ -238,7 +261,18 @@ export function createComfyLauncher(
     fs.closeSync(logFile);
     child.on?.('error', error => log(`ComfyUI did not start: ${error.message}`));
     child.unref?.();
+    startedPid = child.pid || 0;
     state.started = true;
+    if (startedPid) {
+      try {
+        fs.writeFileSync(
+          markerFile,
+          JSON.stringify({ pid: startedPid, entry: target.entry, at: new Date().toISOString() }, null, 2)
+        );
+      } catch {
+        /* the marker is best effort */
+      }
+    }
     return child;
   }
 
@@ -280,7 +314,15 @@ export function createComfyLauncher(
       } catch {
         /* it is already gone */
       }
+      if (child.pid === startedPid) {
+        startedPid = 0;
+        state.started = false;
+        fs.rmSync(markerFile, { force: true });
+      }
     }
+    startedPid = 0;
+    state.started = false;
+    fs.rmSync(markerFile, { force: true });
     throw new Error(
       'ComfyUI did not answer. Tried: ' + tried.join(', ') + '. See data/comfy/start.log.'
     );
@@ -326,6 +368,84 @@ export function createComfyLauncher(
     return state;
   }
 
+  /** Remove the two workflows this studio installed from ComfyUI's list (API first, then the folder on disk). */
+  async function removeWorkflows() {
+      const files = state.workflows?.files || [];
+      const dir = state.workflows?.dir || '';
+      if (!files.length) return;
+      for (const name of files) {
+        await fetchImpl(`${urlOf()}/userdata/${encodeURIComponent('workflows/' + name)}`, {
+          method: 'DELETE',
+          signal: AbortSignal.timeout(4000),
+        }).catch(() => {});
+      }
+      if (dir)
+        for (const name of files) {
+          try {
+            fs.rmSync(path.join(dir, name), { force: true });
+          } catch {
+            /* the folder may be read-only */
+          }
+        }
+      state.workflows = { installed: 0, dir, files: [] };
+    }
+
+    /**
+     * Closing the studio cleans up after itself: the two YuE2 workflows are taken out of ComfyUI's list, and the
+     * ComfyUI that this studio started is stopped together with its Python children. A ComfyUI the user opened
+     * themselves (or that was already running before the studio) is never killed.
+     */
+    async function stop() {
+      try {
+        await removeWorkflows();
+      } catch {
+        /* best effort */
+      }
+      if (!state.started || !startedPid) return;
+      const pid = startedPid;
+      startedPid = 0;
+      state.started = false;
+      state.online = false;
+      state.ready = false;
+      fs.rmSync(markerFile, { force: true });
+      log(`Stopping ComfyUI (pid ${pid}).`);
+      try {
+        if (process.platform === 'win32') {
+          await new Promise(resolve => {
+            let finished = false;
+            const finish = () => {
+              if (finished) return;
+              finished = true;
+              resolve();
+            };
+            try {
+              const killer = spawnImpl('taskkill', ['/PID', String(pid), '/T', '/F'], {
+                windowsHide: true,
+                stdio: 'ignore',
+              });
+              killer.on?.('close', finish);
+              killer.on?.('error', finish);
+            } catch {
+              finish();
+            }
+            setTimeout(finish, 5000);
+          });
+        } else {
+          try {
+            process.kill(-pid, 'SIGTERM');
+          } catch {
+            try {
+              process.kill(pid, 'SIGTERM');
+            } catch {
+              /* already gone */
+            }
+          }
+        }
+      } catch {
+        /* already gone */
+      }
+    }
+
   return {
     ensure,
     /** The last known state without touching ComfyUI (for /api/state). */
@@ -336,9 +456,7 @@ export function createComfyLauncher(
       if (!stats) throw new Error('ComfyUI is not reachable.');
       return await installWorkflows(stats);
     },
-    async stop() {
-      // Nothing is killed: ComfyUI may be the desktop app the user keeps open for other work.
-    },
+    stop,
   };
 }
 

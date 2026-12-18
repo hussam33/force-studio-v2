@@ -2890,7 +2890,9 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
         return;
       }
       if (req.method === 'POST' && url.pathname === '/api/shutdown') {
-        json(res, 200, { message: 'Force Studio v2 stopped. Jobs already sent continue in ComfyUI.' });
+        json(res, 200, {
+          message: 'Force Studio v2 stopped. The ComfyUI it started and the workflows it installed are closed.',
+        });
         setImmediate(close);
         return;
       }
@@ -3475,9 +3477,15 @@ const APP_VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 
     clearTimeout(reconnect);
     socket?.close();
     comfyYue2.close();
+    aceMusic.close();
     for (const res of clients) res.end();
     persist();
-    return vast.close().then(() => new Promise(resolve => server.close(resolve)));
+    // Closing the studio stops the ComfyUI and audio.cpp it started, and removes the workflows it installed.
+    return comfyLauncher
+      .stop()
+      .catch(() => {})
+      .then(() => vast.close())
+      .then(() => new Promise(resolve => server.close(resolve)));
   }
   /** Start ComfyUI (and open the two YuE2 workflows in it) without blocking the studio. */
   const ensureComfy = () =>

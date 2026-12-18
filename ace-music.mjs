@@ -501,6 +501,29 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
     }
   }
 
+  /** Stop every running song and empty the queue (used when the studio closes: no audio.cpp left in memory). */
+  function close() {
+    for (const job of queue.splice(0)) {
+      remember(job.id, { status: 'CANCELLED' });
+      running.delete(job.id);
+    }
+    for (const [id, live] of [...running]) {
+      live.status = 'cancelled';
+      if (live.child) {
+        try {
+          if (process.platform === 'win32')
+            spawnImpl('taskkill', ['/pid', String(live.child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+          else live.child.kill('SIGTERM');
+        } catch {
+          /* already gone */
+        }
+      }
+      remember(id, { status: 'CANCELLED' });
+      running.delete(id);
+    }
+    activeId = null;
+  }
+
   /** Convert the WAV to FLAC and MP3 and copy them into the library; the WAV stays in the job folder. */
   async function collect(job, output, libraryDir, onProgress) {
     const wav = output?.wav;
@@ -546,6 +569,7 @@ export function createAceMusic(settings = {}, { dataDir = '.', spawnImpl = spawn
     submit,
     status,
     cancel,
+    close,
     collect,
     /** A snapshot for /api/config. */
     snapshot() {
