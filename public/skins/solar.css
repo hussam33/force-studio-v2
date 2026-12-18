@@ -5134,6 +5134,55 @@ h1,
   color: #eaa4b1;
 }
 
+/* ---- Music model selector: always visible above the tabs (model/package bars sit below it) ---- */
+.music-model-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0 0 8px;
+  padding: 9px 12px;
+  border: 1px solid #602330;
+  border-radius: 9px;
+  background: linear-gradient(100deg, #1a0a0e, #270b12);
+  box-shadow: inset 0 0 22px #ffab3f0a;
+}
+.music-model-row .section-eyebrow {
+  margin: 0;
+  color: #f525ff;
+  white-space: nowrap;
+}
+.music-model-row select {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 10px;
+  border: 1px solid #6d2938;
+  border-radius: 6px;
+  background: #2c0e15;
+  color: #ffeafb;
+  font-size: 11px;
+}
+.music-model-row select:hover {
+  border-color: #ffab3f;
+}
+/* ---- Remix/Edit note when the chosen engine cannot cover or remix ---- */
+.model-notice {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #ffab3f55;
+  border-radius: 9px;
+  background: #ffab3f0d;
+}
+.model-notice p {
+  margin: 0 0 8px;
+  font-size: 11px;
+  color: #ffeafb;
+}
+.model-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 /* ---- Model picker above Compose (YuE2 checkpoint, cyberpunk skin) ---- */
 .yue-model-bar {
   display: flex;
