@@ -130,7 +130,12 @@ The **Force Music** button in the sidebar opens the artist's SoundCloud
 2. It looks for ComfyUI — ComfyUI Desktop, the portable build, or a `ComfyUI` folder with a `.venv` — and
    **starts it in the background** if it is not already running.
 3. When ComfyUI answers, it **opens the two YuE2 workflows in ComfyUI's workflow list**.
-4. The studio window opens on **Create**, already set to YuE2.
+4. The studio window opens on **Create**, on the last Music model used.
+
+Keep the EXE in a folder of its own (for example `%LOCALAPPDATA%\ForceStudioV2\`) and make a Desktop shortcut
+to it: the shortcut starts the studio when it is closed and opens the browser when it is already running. The
+launcher waits for the studio port (not for a slow HTTP check), so the browser opens as soon as the server
+listens. Its start-up log is `%LOCALAPPDATA%\ForceStudioV2\boot.log`.
 
 Songs and settings live in `%LOCALAPPDATA%\ForceStudioV2\data` and survive updates. `ForceStudioV2.exe --stop`
 closes the studio: the ComfyUI it started (with its Python processes) is stopped, the two YuE2 workflows it

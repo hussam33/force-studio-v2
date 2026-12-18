@@ -9,6 +9,7 @@ using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Net.Sockets;
 using System.Reflection;
 using System.Threading;
 using System.Windows.Forms;
@@ -25,20 +26,23 @@ static class Boot
     static int Main(string[] args)
     {
         string url = "http://127.0.0.1:" + Port;
+        string baseDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "ForceStudioV2"
+        );
         if (args.Length > 0 && args[0] == "--stop")
         {
             Stop(url);
             return 0;
         }
-        if (IsRunning(url))
+        // The studio is up as soon as its port accepts a connection; /api/state can be slow while it starts
+        // (ComfyUI checks), so the HTTP endpoint alone must not decide whether a studio is running.
+        if (IsListening())
         {
-            Open(url);
+            Log(baseDir, "studio already running");
+            Open(url, baseDir);
             return 0;
         }
-        string baseDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "ForceStudioV2"
-        );
         string appDir = Path.Combine(baseDir, "app");
         string dataDir = Path.Combine(baseDir, "data");
         try
@@ -51,17 +55,7 @@ static class Boot
         catch (Exception error)
         {
             // Written before the dialog so a failed unpack can be diagnosed without guessing.
-            try
-            {
-                File.AppendAllText(
-                    Path.Combine(baseDir, "boot-error.log"),
-                    DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + error.ToString() + "\r\n"
-                );
-            }
-            catch (Exception)
-            {
-                /* the log is best effort */
-            }
+            Log(baseDir, "unpack failed: " + error);
             MessageBox.Show(
                 "The studio could not be unpacked in " + baseDir + ".\n\n" + error.Message,
                 Title,
@@ -73,6 +67,7 @@ static class Boot
         string node = Path.Combine(appDir, "runtime", "node", "node.exe");
         if (!File.Exists(node))
         {
+            Log(baseDir, "node runtime missing: " + node);
             MessageBox.Show(
                 "The bundled Node.js runtime is missing from " + appDir + ".\n\nRun the EXE again: it unpacks the studio on every new build.",
                 Title,
@@ -89,23 +84,27 @@ static class Boot
         try
         {
             Process.Start(start);
+            Log(baseDir, "studio server started");
         }
         catch (Exception error)
         {
+            Log(baseDir, "cannot start the studio server: " + error.Message);
             MessageBox.Show("Force Studio v2 could not start.\n\n" + error.Message, Title, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
-        for (int attempt = 0; attempt < 150; attempt++)
+        for (int attempt = 0; attempt < 300; attempt++)
         {
             Thread.Sleep(400);
-            if (IsRunning(url))
+            if (IsListening())
             {
-                Open(url);
+                Log(baseDir, "studio listening after " + ((attempt + 1) * 400) + " ms");
+                Open(url, baseDir);
                 return 0;
             }
         }
+        Log(baseDir, "studio did not listen within 120 s");
         MessageBox.Show(
-            "Force Studio v2 did not start within a minute.\n\nComfyUI may be starting on a busy graphics card: wait a moment and open "
+            "Force Studio v2 did not start within two minutes.\n\nComfyUI may be starting on a busy graphics card: wait a moment and open "
                 + url
                 + " in your browser.",
             Title,
@@ -175,19 +174,39 @@ static class Boot
         File.WriteAllText(stampFile, Stamp);
     }
 
-    static bool IsRunning(string url)
+    // Whether something accepts connections on the studio port. The studio itself listens within a second or
+    // two of starting; this keeps a slow /api/state from looking like "not running" and opening a second copy.
+    static bool IsListening()
     {
         try
         {
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url + "/api/state");
-            request.Timeout = 2000;
-            request.Proxy = null;
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                return response.StatusCode == HttpStatusCode.OK;
+            using (TcpClient client = new TcpClient())
+            {
+                IAsyncResult result = client.BeginConnect("127.0.0.1", Port, null, null);
+                if (!result.AsyncWaitHandle.WaitOne(1500)) return false;
+                client.EndConnect(result);
+                return true;
+            }
         }
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    static void Log(string baseDir, string message)
+    {
+        try
+        {
+            Directory.CreateDirectory(baseDir);
+            File.AppendAllText(
+                Path.Combine(baseDir, "boot.log"),
+                DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " " + message + "\r\n"
+            );
+        }
+        catch (Exception)
+        {
+            /* the log is best effort */
         }
     }
 
@@ -209,15 +228,22 @@ static class Boot
         }
     }
 
-    static void Open(string url)
+    static void Open(string url, string baseDir)
     {
         try
         {
-            Process.Start(url);
+            ProcessStartInfo start = new ProcessStartInfo(url);
+            start.UseShellExecute = true;
+            Process.Start(start);
+            Log(baseDir, "browser opened " + url);
         }
-        catch (Exception)
+        catch (Exception error)
         {
-            MessageBox.Show("Force Studio v2 is running. Open " + url + " in your browser.", Title);
+            Log(baseDir, "cannot open the browser: " + error.Message);
+            MessageBox.Show(
+                "Force Studio v2 is running. Open " + url + " in your browser.\n\n" + error.Message,
+                Title
+            );
         }
     }
 }

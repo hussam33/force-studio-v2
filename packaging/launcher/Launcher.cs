@@ -6,6 +6,7 @@ using System;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Windows.Forms;
@@ -18,13 +19,14 @@ static class Launcher
     static int Main(string[] args)
     {
         string root = AppDomain.CurrentDomain.BaseDirectory;
-        string url = "http://127.0.0.1:" + ReadPort(root);
+        int port = ReadPort(root);
+        string url = "http://127.0.0.1:" + port;
         if (args.Length > 0 && args[0] == "--stop")
         {
             Stop(url);
             return 0;
         }
-        if (IsRunning(url))
+        if (IsListening(port))
         {
             Open(url);
             return 0;
@@ -47,10 +49,10 @@ static class Launcher
         start.UseShellExecute = false;
         start.CreateNoWindow = true;
         Process.Start(start);
-        for (int attempt = 0; attempt < 60; attempt++)
+        for (int attempt = 0; attempt < 120; attempt++)
         {
             Thread.Sleep(500);
-            if (IsRunning(url))
+            if (IsListening(port))
             {
                 Open(url);
                 return 0;
@@ -72,14 +74,18 @@ static class Launcher
         return 3210;
     }
 
-    static bool IsRunning(string url)
+    // The studio answers as soon as its port accepts a connection, even while /api/state is busy.
+    static bool IsListening(int port)
     {
         try
         {
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create(url + "/api/state");
-            request.Timeout = 2000;
-            using (HttpWebResponse response = (HttpWebResponse)request.GetResponse())
-                return response.StatusCode == HttpStatusCode.OK;
+            using (TcpClient client = new TcpClient())
+            {
+                IAsyncResult result = client.BeginConnect("127.0.0.1", port, null, null);
+                if (!result.AsyncWaitHandle.WaitOne(1500)) return false;
+                client.EndConnect(result);
+                return true;
+            }
         }
         catch (Exception) { return false; }
     }
@@ -93,6 +99,7 @@ static class Launcher
             request.Headers.Add("X-Force-Studio", "1");
             request.ContentLength = 0;
             request.Timeout = 5000;
+            request.Proxy = null;
             request.GetResponse().Close();
         }
         catch (Exception) { }
@@ -100,8 +107,16 @@ static class Launcher
 
     static void Open(string url)
     {
-        try { Process.Start(url); }
-        catch (Exception) { MessageBox.Show("Force Studio v2 is running. Open " + url + " in your browser.", Title); }
+        try
+        {
+            ProcessStartInfo start = new ProcessStartInfo(url);
+            start.UseShellExecute = true;
+            Process.Start(start);
+        }
+        catch (Exception)
+        {
+            MessageBox.Show("Force Studio v2 is running. Open " + url + " in your browser.", Title);
+        }
     }
 
     static string FindOnPath(string file)
